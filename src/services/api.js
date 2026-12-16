@@ -4,7 +4,7 @@
  * "Specter" Architecture: Unified API layer for Ghost and WordPress.
  * All communication happens directly with CMS APIs - no middleware required.
  *
- * JWT tokens for Ghost are signed locally using jose.
+ * JWT tokens for Ghost are signed locally (pure-JS HMAC-SHA256).
  * WordPress uses Basic Auth with Application Passwords.
  */
 

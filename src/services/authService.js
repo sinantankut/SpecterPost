@@ -4,14 +4,18 @@
  * "Specter" Architecture: All authentication happens on-device.
  * No middleware required.
  *
- * Ghost: JWT tokens signed locally using jose
+ * Ghost: JWT tokens signed locally with a pure-JS HMAC-SHA256
+ * (React Native has no Web Crypto, so libraries like jose fail there)
  * WordPress: Basic Auth with Application Passwords
  */
 
-import * as jose from 'jose';
+import { hmac } from '@noble/hashes/hmac.js';
+import { sha256 } from '@noble/hashes/sha2.js';
+import { utf8ToBytes as utf8 } from '@noble/hashes/utils.js';
 
 // Token cache to avoid regenerating tokens unnecessarily
 let cachedGhostToken = null;
+let cachedGhostKey = null;
 let ghostTokenExpiresAt = 0;
 
 // Buffer time before token expiry to refresh (30 seconds)
@@ -29,8 +33,29 @@ const hexToBytes = (hex) => {
   return Uint8Array.from(bytes.map((byte) => parseInt(byte, 16)));
 };
 
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+/** Base64url-encode bytes without padding (no reliance on btoa/Buffer). */
+const base64url = (bytes) => {
+  let out = '';
+  let i = 0;
+  for (; i + 2 < bytes.length; i += 3) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63] + B64[n & 63];
+  }
+  const rest = bytes.length - i;
+  if (rest === 1) {
+    const n = bytes[i] << 16;
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63];
+  } else if (rest === 2) {
+    const n = (bytes[i] << 16) | (bytes[i + 1] << 8);
+    out += B64[(n >> 18) & 63] + B64[(n >> 12) & 63] + B64[(n >> 6) & 63];
+  }
+  return out;
+};
+
 /**
- * Sign a Ghost Admin API JWT token locally using jose
+ * Sign a Ghost Admin API JWT (HS256) locally
  *
  * @param {string} adminKey - Ghost Admin API key in format "id:secret"
  * @returns {Promise<string>} Signed JWT token
@@ -54,13 +79,13 @@ export const signGhostToken = async (adminKey) => {
     // Convert hex secret to bytes
     const secretBytes = hexToBytes(secret);
 
-    // Create and sign JWT using jose
-    const token = await new jose.SignJWT({})
-      .setProtectedHeader({ alg: 'HS256', kid: id, typ: 'JWT' })
-      .setIssuedAt()
-      .setExpirationTime('5m')
-      .setAudience('/admin/')
-      .sign(secretBytes);
+    const iat = Math.floor(Date.now() / 1000);
+    const header = { alg: 'HS256', typ: 'JWT', kid: id };
+    const payload = { iat, exp: iat + 5 * 60, aud: '/admin/' };
+    const signingInput =
+      base64url(utf8(JSON.stringify(header))) + '.' + base64url(utf8(JSON.stringify(payload)));
+    const signature = hmac(sha256, secretBytes, utf8(signingInput));
+    const token = signingInput + '.' + base64url(signature);
 
     return token;
   } catch (error) {
@@ -82,7 +107,11 @@ export const getGhostToken = async (adminKey) => {
   const now = Date.now();
 
   // Return cached token if still valid (with buffer)
-  if (cachedGhostToken && ghostTokenExpiresAt > now + TOKEN_REFRESH_BUFFER) {
+  if (
+    cachedGhostToken &&
+    cachedGhostKey === adminKey &&
+    ghostTokenExpiresAt > now + TOKEN_REFRESH_BUFFER
+  ) {
     return cachedGhostToken;
   }
 
@@ -91,6 +120,7 @@ export const getGhostToken = async (adminKey) => {
 
   // Cache the token (expires in 5 minutes)
   cachedGhostToken = token;
+  cachedGhostKey = adminKey;
   ghostTokenExpiresAt = now + (5 * 60 * 1000);
 
   return token;
