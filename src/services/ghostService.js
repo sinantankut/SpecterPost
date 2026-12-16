@@ -2,7 +2,7 @@
  * Ghost Service - Direct API Communication
  *
  * "Specter" Architecture: Communicate directly with Ghost Admin API.
- * JWT tokens are signed locally using jose - no middleware required.
+ * JWT tokens are signed locally (pure-JS HMAC-SHA256) - no middleware required.
  *
  * Based on Ghost Admin API response structure from Postman testing.
  */
@@ -35,7 +35,7 @@ const buildLexicalDocument = (htmlContent) => {
 
 /**
  * Get a valid Ghost API token
- * Tokens are signed locally using jose - no middleware required
+ * Tokens are signed locally (pure-JS HMAC-SHA256) - no middleware required
  */
 const getToken = async () => {
   const { adminKey } = await getGhostCredentials();
